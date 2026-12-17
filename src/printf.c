@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <grp.h>
+#include <langinfo.h>
 #include <pwd.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -142,6 +143,74 @@ static int bfs_printf_ctime(CFILE *cfile, const struct bfs_fmt *fmt, const struc
 	return bfs_fprintf(cfile, fmt, "%s", buf);
 }
 
+/** Append bytes while leaving room for the terminating NUL. */
+static bool bfs_time_append(char **out, size_t *left, const char *str, size_t len) {
+	if (len >= *left) {
+		return false;
+	}
+	memcpy(*out, str, len);
+	*out += len;
+	*left -= len;
+	return true;
+}
+
+/** Add fractional seconds to the locale format, before strftime() renders it. */
+static bool bfs_time_format(const char *str, const char *frac, char **out, size_t *left, unsigned depth) {
+	if (!str || depth > 8) {
+		return false;
+	}
+
+	for (; *str; ++str) {
+		const char *start = str;
+		const char *nested = NULL;
+		bool seconds = false;
+		if (str[0] == '%' && str[1]) {
+			switch (*++str) {
+			case 'T':
+				nested = "%H:%M:%S";
+				break;
+			case 'r':
+				nested = nl_langinfo(T_FMT_AMPM);
+				if (!nested || !*nested) {
+					nested = "%I:%M:%S %p";
+				}
+				break;
+			case 'X':
+				nested = nl_langinfo(T_FMT);
+				if (!nested) {
+					return false;
+				}
+				break;
+			case 'S':
+				seconds = true;
+				break;
+			case 'E':
+			case 'O':
+				// Leave alternate conversions, including %OS, alone.
+				if (str[1]) {
+					++str;
+				}
+				break;
+			}
+		}
+
+		if (nested) {
+			if (!bfs_time_format(nested, frac, out, left, depth + 1)) {
+				return false;
+			}
+		} else {
+			if (!bfs_time_append(out, left, start, str - start + 1)) {
+				return false;
+			}
+			if (seconds && !bfs_time_append(out, left, frac, strlen(frac))) {
+				return false;
+			}
+		}
+	}
+	**out = '\0';
+	return true;
+}
+
 /** %A, %B/%W, %C, %T: strftime() */
 static int bfs_printf_strftime(CFILE *cfile, const struct bfs_fmt *fmt, const struct BFTW *ftwbuf) {
 	const struct bfs_stat *statbuf = bftw_stat(ftwbuf, ftwbuf->stat_flags);
@@ -162,6 +231,8 @@ static int bfs_printf_strftime(CFILE *cfile, const struct bfs_fmt *fmt, const st
 	int ret;
 	char buf[256];
 	char format[] = "% ";
+	char locale_format[256];
+	const char *strftime_format = format;
 	switch (fmt->c) {
 	// Non-POSIX strftime() features
 	case '@':
@@ -197,6 +268,19 @@ static int bfs_printf_strftime(CFILE *cfile, const struct bfs_fmt *fmt, const st
 			(long)ts->tv_nsec);
 		break;
 
+	// Annotate real seconds fields before rendering locale-sensitive %X.
+	case 'X': {
+		char frac[12];
+		ret = snprintf(frac, sizeof(frac), ".%09ld0", (long)ts->tv_nsec);
+		bfs_assert(ret == 11);
+		char *out = locale_format;
+		size_t left = sizeof(locale_format);
+		if (bfs_time_format(nl_langinfo(T_FMT), frac, &out, &left, 0)) {
+			strftime_format = locale_format;
+		}
+	}
+		[[fallthrough]];
+
 	// POSIX strftime() features
 	default:
 		format[1] = fmt->c;
@@ -204,7 +288,10 @@ static int bfs_printf_strftime(CFILE *cfile, const struct bfs_fmt *fmt, const st
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wformat-nonliteral"
 #endif
-		ret = strftime(buf, sizeof(buf), format, &tm);
+		ret = strftime(buf, sizeof(buf), strftime_format, &tm);
+		if (!ret && strftime_format != format) {
+			ret = strftime(buf, sizeof(buf), format, &tm);
+		}
 #if __GNUC__
 #  pragma GCC diagnostic pop
 #endif
