@@ -143,24 +143,20 @@ static int bfs_printf_ctime(CFILE *cfile, const struct bfs_fmt *fmt, const struc
 	return bfs_fprintf(cfile, fmt, "%s", buf);
 }
 
-/** Append bytes while leaving room for the terminating NUL. */
-static bool bfs_time_append(char **out, size_t *left, const char *str, size_t len) {
-	if (len >= *left) {
-		return false;
-	}
-	memcpy(*out, str, len);
-	*out += len;
-	*left -= len;
-	return true;
-}
-
 /** Add fractional seconds to the locale format, before strftime() renders it. */
-static bool bfs_time_format(const char *str, const char *frac, char **out, size_t *left, unsigned depth) {
+static char *bfs_time_format(const char *str, const char *frac, char *out, char *end, unsigned depth) {
 	if (!str || depth > 8) {
-		return false;
+		return end;
 	}
 
-	for (; *str; ++str) {
+	// A recursive nl_langinfo() call may overwrite the current format.
+	char saved[256];
+	if (xstpecpy(saved, saved + sizeof(saved), str) == saved + sizeof(saved)) {
+		return end;
+	}
+
+	*out = '\0';
+	for (str = saved; *str && out != end; ++str) {
 		const char *start = str;
 		const char *nested = NULL;
 		bool seconds = false;
@@ -178,7 +174,7 @@ static bool bfs_time_format(const char *str, const char *frac, char **out, size_
 			case 'X':
 				nested = nl_langinfo(T_FMT);
 				if (!nested) {
-					return false;
+					return end;
 				}
 				break;
 			case 'S':
@@ -195,20 +191,15 @@ static bool bfs_time_format(const char *str, const char *frac, char **out, size_
 		}
 
 		if (nested) {
-			if (!bfs_time_format(nested, frac, out, left, depth + 1)) {
-				return false;
-			}
+			out = bfs_time_format(nested, frac, out, end, depth + 1);
 		} else {
-			if (!bfs_time_append(out, left, start, str - start + 1)) {
-				return false;
-			}
-			if (seconds && !bfs_time_append(out, left, frac, strlen(frac))) {
-				return false;
+			out = xstpencpy(out, end, start, str - start + 1);
+			if (seconds && out != end) {
+				out = xstpecpy(out, end, frac);
 			}
 		}
 	}
-	**out = '\0';
-	return true;
+	return out;
 }
 
 /** %A, %B/%W, %C, %T: strftime() */
@@ -273,9 +264,8 @@ static int bfs_printf_strftime(CFILE *cfile, const struct bfs_fmt *fmt, const st
 		char frac[12];
 		ret = snprintf(frac, sizeof(frac), ".%09ld0", (long)ts->tv_nsec);
 		bfs_assert(ret == 11);
-		char *out = locale_format;
-		size_t left = sizeof(locale_format);
-		if (bfs_time_format(nl_langinfo(T_FMT), frac, &out, &left, 0)) {
+		char *end = locale_format + sizeof(locale_format);
+		if (bfs_time_format(nl_langinfo(T_FMT), frac, locale_format, end, 0) != end) {
 			strftime_format = locale_format;
 		}
 	}
