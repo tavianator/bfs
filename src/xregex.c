@@ -18,6 +18,9 @@
 #if BFS_WITH_ONIGURUMA
 #  include <langinfo.h>
 #  include <oniguruma.h>
+#  if __APPLE__ && __has_include(<xlocale.h>)
+#    include <xlocale.h>
+#  endif
 #else
 #  include <regex.h>
 #endif
@@ -36,8 +39,10 @@ struct bfs_regex {
 
 #if BFS_WITH_ONIGURUMA
 
-static int bfs_onig_status;
+/** The initial locale's encoding. */
 static OnigEncoding bfs_onig_enc;
+/** Positive for errno values, negative for Oniguruma errors. */
+static int bfs_onig_status;
 
 static OnigSyntaxType bfs_onig_syntax_awk;
 static OnigSyntaxType bfs_onig_syntax_gnu_awk;
@@ -47,12 +52,18 @@ static OnigSyntaxType bfs_onig_syntax_gnu_find;
 
 /** pthread_once() callback. */
 static void bfs_onig_once(void) {
-	// Fall back to ASCII by default
-	bfs_onig_enc = ONIG_ENCODING_ASCII;
-
 	// Oniguruma has no locale support, so try to guess the right encoding
 	// from the current locale.
-	const char *charmap = nl_langinfo(CODESET);
+	locale_t loc = curlocale();
+	if (loc == (locale_t)0) {
+		bfs_onig_status = errno;
+		return;
+	}
+
+	// Fall back to ASCII for unknown encodings
+	bfs_onig_enc = ONIG_ENCODING_ASCII;
+
+	const char *charmap = nl_langinfo_l(CODESET, loc);
 	if (charmap) {
 #define BFS_MAP_ENCODING(name, value) \
 		do { \
@@ -118,9 +129,12 @@ static void bfs_onig_once(void) {
 		BFS_MAP_ENCODING2("GB18030", "GBK", ONIG_ENCODING_GB18030);
 	}
 
+	xfreelocale(loc);
+
 	bfs_onig_status = onig_initialize(&bfs_onig_enc, 1);
 	if (bfs_onig_status != ONIG_NORMAL) {
 		bfs_onig_enc = NULL;
+		return;
 	}
 
 	// Compute the GNU extensions
@@ -175,13 +189,23 @@ int bfs_regcomp(struct bfs_regex **preg, const char *pattern, enum bfs_regex_typ
 	//     don't call this after the pattern argument of onig_new() is freed
 	//
 	// so make a defensive copy.
-	regex->pattern = (unsigned char *)strdup(pattern);
+	size_t patlen = strlen(pattern);
+	regex->pattern = xmemdup(pattern, patlen + 1);
 	if (!regex->pattern) {
 		goto fail;
 	}
 
 	regex->impl = NULL;
-	regex->err = ONIG_NORMAL;
+
+	OnigEncoding enc;
+	regex->err = bfs_onig_initialize(&enc);
+	if (regex->err != ONIG_NORMAL) {
+		return -1;
+	}
+
+	// bfs_onig_initialize() might call nl_langinfo_l(), which could clobber
+	// `pattern` if it came from another nl_langinfo_l() call
+	pattern = NULL;
 
 	OnigSyntaxType *syntax = NULL;
 	switch (type) {
@@ -217,13 +241,7 @@ int bfs_regcomp(struct bfs_regex **preg, const char *pattern, enum bfs_regex_typ
 		options |= ONIG_OPTION_IGNORECASE;
 	}
 
-	OnigEncoding enc;
-	regex->err = bfs_onig_initialize(&enc);
-	if (regex->err != ONIG_NORMAL) {
-		return -1;
-	}
-
-	const unsigned char *end = regex->pattern + strlen(pattern);
+	const unsigned char *end = regex->pattern + patlen;
 	regex->err = onig_new(&regex->impl, regex->pattern, end, options, enc, syntax, &regex->einfo);
 	if (regex->err != ONIG_NORMAL) {
 		return -1;
@@ -344,6 +362,10 @@ char *bfs_regerror(const struct bfs_regex *regex) {
 	}
 
 #if BFS_WITH_ONIGURUMA
+	if (regex->err > 0) {
+		return strdup(xstrerror(regex->err));
+	}
+
 	unsigned char *str = malloc(ONIG_MAX_ERROR_MESSAGE_LEN);
 	if (str) {
 		onig_error_code_to_str(str, regex->err, &regex->einfo);
