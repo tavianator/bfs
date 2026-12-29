@@ -146,6 +146,20 @@ FILE *xfopen(const char *path, int flags);
  */
 char *xgetdelim(FILE *file, char delim);
 
+#include <locale.h>
+
+/**
+ * @return A copy of the current locale.  Unlike uselocale((locale_t)0), this
+ *         always returns a valid locale object (or (locale_t)0 on failure),
+ *         never LC_GLOBAL_LOCALE, so it can be passed to the *_l() functions.
+ */
+locale_t curlocale(void);
+
+/**
+ * Free a locale, unless it's a sentinel like (locale_t)0 or LC_GLOBAL_LOCALE.
+ */
+void xfreelocale(locale_t loc);
+
 // #include <stdlib.h>
 
 /**

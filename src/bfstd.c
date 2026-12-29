@@ -42,6 +42,11 @@
 #  include <util.h>
 #endif
 
+// macOS puts nl_langinfo_l() here
+#if __APPLE__ && __has_include(<xlocale.h>)
+#  include <xlocale.h>
+#endif
+
 bool error_is_like(int error, int category) {
 	if (error == category) {
 		return true;
@@ -186,6 +191,25 @@ char *xgetdelim(FILE *file, char delim) {
 			errno = 0;
 		}
 		return NULL;
+	}
+}
+
+locale_t curlocale(void) {
+#if BFS_HAS_USELOCALE
+	locale_t loc = uselocale((locale_t)0);
+	if (loc == (locale_t)0) {
+		return loc;
+	}
+#else
+	locale_t loc = LC_GLOBAL_LOCALE;
+#endif
+
+	return duplocale(loc);
+}
+
+void xfreelocale(locale_t loc) {
+	if (loc != (locale_t)0 && loc != LC_GLOBAL_LOCALE) {
+		freelocale(loc);
 	}
 }
 
@@ -370,8 +394,8 @@ int xstrtoull(const char *str, char **end, int base, unsigned long long *value) 
 }
 
 /** Compile and execute a regular expression for xrpmatch(). */
-static int xrpregex(nl_item item, const char *response) {
-	const char *pattern = nl_langinfo(item);
+static int xrpregex_l(const char *response, nl_item item, locale_t loc) {
+	const char *pattern = nl_langinfo_l(item, loc);
 	if (!pattern) {
 		return -1;
 	}
@@ -386,20 +410,22 @@ static int xrpregex(nl_item item, const char *response) {
 	return ret;
 }
 
-/** Check if a response is affirmative or negative. */
-static int xrpmatch(const char *response) {
-	int ret = xrpregex(NOEXPR, response);
-	if (ret > 0) {
-		return 0;
-	} else if (ret < 0) {
-		return -1;
-	}
+/** Evaluate xrpmatch() in a locale. */
+static int xrpmatch_l(const char *response, locale_t loc) {
+	if (loc != (locale_t)0) {
+		int ret = xrpregex_l(response, NOEXPR, loc);
+		if (ret > 0) {
+			return 0;
+		} else if (ret < 0) {
+			return -1;
+		}
 
-	ret = xrpregex(YESEXPR, response);
-	if (ret > 0) {
-		return 1;
-	} else if (ret < 0) {
-		return -1;
+		ret = xrpregex_l(response, YESEXPR, loc);
+		if (ret > 0) {
+			return 1;
+		} else if (ret < 0) {
+			return -1;
+		}
 	}
 
 	// Failsafe: always handle y/n
@@ -411,6 +437,14 @@ static int xrpmatch(const char *response) {
 	} else {
 		return -1;
 	}
+}
+
+/** Check if a response is affirmative or negative. */
+static int xrpmatch(const char *response) {
+	locale_t loc = curlocale();
+	int ret = xrpmatch_l(response, loc);
+	xfreelocale(loc);
+	return ret;
 }
 
 int ynprompt(void) {
@@ -454,23 +488,10 @@ const char *xstrerror(int errnum) {
 	static thread_local char buf[256];
 
 #if BFS_HAS_STRERROR_L
-#  if BFS_HAS_USELOCALE
-	locale_t loc = uselocale((locale_t)0);
-#  else
-	locale_t loc = LC_GLOBAL_LOCALE;
-#  endif
-
-	bool free_loc = false;
-	if (loc == LC_GLOBAL_LOCALE) {
-		loc = duplocale(loc);
-		free_loc = true;
-	}
-
+	locale_t loc = curlocale();
 	if (loc != (locale_t)0) {
 		ret = strerror_l(errnum, loc);
-		if (free_loc) {
-			freelocale(loc);
-		}
+		freelocale(loc);
 	}
 #elif BFS_HAS_STRERROR_R_POSIX
 	if (strerror_r(errnum, buf, sizeof(buf)) == 0) {
@@ -481,7 +502,7 @@ const char *xstrerror(int errnum) {
 #endif
 
 	if (!ret) {
-		// Fallback for strerror_[lr]() or duplocale() failures
+		// Fallback for strerror_[lr]() or curlocale() failures
 		snprintf(buf, sizeof(buf), "Unknown error %d", errnum);
 		ret = buf;
 	}
