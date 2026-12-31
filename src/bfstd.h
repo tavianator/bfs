@@ -15,32 +15,20 @@
 #include <ctype.h>
 
 /**
- * Work around https://github.com/llvm/llvm-project/issues/65532 by forcing a
- * function, not a macro, to be called.
- */
-#if __FreeBSD__ && __SANITIZE_MEMORY__
-#  define BFS_INTERCEPT(fn) (fn)
-#else
-#  define BFS_INTERCEPT(fn) fn
-#endif
-
-/**
  * Wrap isalpha()/isdigit()/etc.
  */
-#define BFS_ISCTYPE(fn, c) BFS_INTERCEPT(fn)((unsigned char)(c))
-
-#define xisalnum(c) BFS_ISCTYPE(isalnum, c)
-#define xisalpha(c) BFS_ISCTYPE(isalpha, c)
-#define xisascii(c) BFS_ISCTYPE(isascii, c)
-#define xiscntrl(c) BFS_ISCTYPE(iscntrl, c)
-#define xisdigit(c) BFS_ISCTYPE(isdigit, c)
-#define xislower(c) BFS_ISCTYPE(islower, c)
-#define xisgraph(c) BFS_ISCTYPE(isgraph, c)
-#define xisprint(c) BFS_ISCTYPE(isprint, c)
-#define xispunct(c) BFS_ISCTYPE(ispunct, c)
-#define xisspace(c) BFS_ISCTYPE(isspace, c)
-#define xisupper(c) BFS_ISCTYPE(isupper, c)
-#define xisxdigit(c) BFS_ISCTYPE(isxdigit, c)
+#define xisalnum(c) isalnum((unsigned char)(c))
+#define xisalpha(c) isalpha((unsigned char)(c))
+#define xisascii(c) isascii((unsigned char)(c))
+#define xiscntrl(c) iscntrl((unsigned char)(c))
+#define xisdigit(c) isdigit((unsigned char)(c))
+#define xislower(c) islower((unsigned char)(c))
+#define xisgraph(c) isgraph((unsigned char)(c))
+#define xisprint(c) isprint((unsigned char)(c))
+#define xispunct(c) ispunct((unsigned char)(c))
+#define xisspace(c) isspace((unsigned char)(c))
+#define xisupper(c) isupper((unsigned char)(c))
+#define xisxdigit(c) isxdigit((unsigned char)(c))
 
 // #include <errno.h>
 
@@ -499,11 +487,6 @@ char *xconfstr(int name);
 int xstrtofflags(const char **str, unsigned long long *set, unsigned long long *clear);
 
 /**
- * Wrapper for sysconf() that works around an MSan bug.
- */
-long xsysconf(int name);
-
-/**
  * Check for a POSIX option[1] at runtime.
  *
  * [1]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap02.html#tag_02_01_06
@@ -514,7 +497,7 @@ long xsysconf(int name);
  *         The value of the option, either -1 or a date like 202405.
  */
 #define sysoption(name) \
-	(_POSIX_##name == 0 ? xsysconf(_SC_##name) : _POSIX_##name)
+	(_POSIX_##name == 0 ? sysconf(_SC_##name) : _POSIX_##name)
 
 /**
  * Get the number of CPU threads available to the current process.
@@ -549,30 +532,6 @@ wint_t xmbrtowc(const char *str, size_t *i, size_t len, mbstate_t *mb);
  *         The likely width of that string in a terminal.
  */
 size_t xstrwidth(const char *str);
-
-/**
- * wcwidth() wrapper that works around LLVM bug #65532.
- */
-#define xwcwidth BFS_INTERCEPT(wcwidth)
-
-#include <wctype.h>
-
-/**
- * Wrap iswalpha()/iswdigit()/etc.
- */
-#define BFS_ISWCTYPE(fn, c) BFS_INTERCEPT(fn)(c)
-
-#define xiswalnum(c) BFS_ISWCTYPE(iswalnum, c)
-#define xiswalpha(c) BFS_ISWCTYPE(iswalpha, c)
-#define xiswcntrl(c) BFS_ISWCTYPE(iswcntrl, c)
-#define xiswdigit(c) BFS_ISWCTYPE(iswdigit, c)
-#define xiswlower(c) BFS_ISWCTYPE(iswlower, c)
-#define xiswgraph(c) BFS_ISWCTYPE(iswgraph, c)
-#define xiswprint(c) BFS_ISWCTYPE(iswprint, c)
-#define xiswpunct(c) BFS_ISWCTYPE(iswpunct, c)
-#define xiswspace(c) BFS_ISWCTYPE(iswspace, c)
-#define xiswupper(c) BFS_ISWCTYPE(iswupper, c)
-#define xiswxdigit(c) BFS_ISWCTYPE(iswxdigit, c)
 
 // #include <wordexp.h>
 

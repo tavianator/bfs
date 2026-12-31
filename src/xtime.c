@@ -31,8 +31,7 @@ int xmktime(struct tm *tm, time_t *timep) {
 	return 0;
 }
 
-// FreeBSD is missing an interceptor
-#if BFS_HAS_TIMEGM && !(__FreeBSD__ && __SANITIZE_MEMORY__)
+#if BFS_HAS_TIMEGM
 
 int xtimegm(struct tm *tm, time_t *timep) {
 	struct tm copy = *tm;

@@ -1197,7 +1197,7 @@ static void eval_status(struct bfs_eval *state, struct bfs_bar *bar, size_t coun
 			// Invalid byte sequence, assume a single-width '?'
 			cwidth = 1;
 		} else {
-			cwidth = xwcwidth(wc);
+			cwidth = wcwidth(wc);
 			if (cwidth < 0) {
 				cwidth = 0;
 			}

@@ -209,7 +209,7 @@ DISTCHECKS := \
 # Test multiple configurations
 distcheck:
 	@+${MAKE} distcheck-asan
-	@+test "$$(uname)" = Darwin || ${MAKE} distcheck-msan
+	@+test "$$(uname)" = Darwin || test "$$(uname)" = FreeBSD || ${MAKE} distcheck-msan
 	@+test "$$(uname)" = FreeBSD || ${MAKE} distcheck-tsan
 	@+test "$$(uname)-$$(uname -m)" != Linux-x86_64 || ${MAKE} distcheck-m32
 	@+${MAKE} distcheck-release

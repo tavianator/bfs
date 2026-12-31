@@ -6,7 +6,6 @@
 #include "bfs.h"
 #include "bit.h"
 #include "diag.h"
-#include "sanity.h"
 #include "thread.h"
 #include "xregex.h"
 
@@ -31,6 +30,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
 
 #if __has_include(<sys/sysmacros.h>)
 #  include <sys/sysmacros.h>
@@ -453,9 +453,7 @@ const char *xstrerror(int errnum) {
 	const char *ret = NULL;
 	static thread_local char buf[256];
 
-	// On FreeBSD with MemorySanitizer, duplocale() triggers
-	// https://github.com/llvm/llvm-project/issues/65532
-#if BFS_HAS_STRERROR_L && !(__FreeBSD__ && __SANITIZE_MEMORY__)
+#if BFS_HAS_STRERROR_L
 #  if BFS_HAS_USELOCALE
 	locale_t loc = uselocale((locale_t)0);
 #  else
@@ -889,21 +887,6 @@ int xstrtofflags(const char **str, unsigned long long *set, unsigned long long *
 #endif
 }
 
-long xsysconf(int name) {
-#if __FreeBSD__ && __SANITIZE_MEMORY__
-	// Work around https://github.com/llvm/llvm-project/issues/88163
-	__msan_scoped_disable_interceptor_checks();
-#endif
-
-	long ret = sysconf(name);
-
-#if __FreeBSD__ && __SANITIZE_MEMORY__
-	__msan_scoped_enable_interceptor_checks();
-#endif
-
-	return ret;
-}
-
 #if BFS_HAS_SCHED_GETAFFINITY
 /** Get the CPU count in an affinity mask of the given size. */
 static long bfs_sched_getaffinity(size_t size) {
@@ -958,7 +941,7 @@ long nproc(void) {
 #endif
 
 	if (ret < 1) {
-		ret = xsysconf(_SC_NPROCESSORS_ONLN);
+		ret = sysconf(_SC_NPROCESSORS_ONLN);
 	}
 
 	if (ret < 1) {
@@ -1041,7 +1024,7 @@ size_t xstrwidth(const char *str) {
 			continue;
 		}
 
-		int width = xwcwidth(wc);
+		int width = wcwidth(wc);
 		if (width > 0) {
 			ret += width;
 		}
@@ -1091,11 +1074,11 @@ static bool wesc_isprint(unsigned char c, enum wesc_flags flags) {
 
 /** Check if a wide character is printable. */
 static bool wesc_iswprint(wchar_t c, enum wesc_flags flags) {
-	if (xiswprint(c)) {
+	if (iswprint(c)) {
 		return true;
 	}
 
-	if (!(flags & WESC_SHELL) && xiswspace(c)) {
+	if (!(flags & WESC_SHELL) && iswspace(c)) {
 		return true;
 	}
 
